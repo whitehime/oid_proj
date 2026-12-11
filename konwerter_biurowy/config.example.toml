@@ -1,0 +1,77 @@
+# Konfiguracja aplikacji "Konwerter biurowy".
+# Skopiuj ten plik jako config.toml i dostosuj.
+# Plik config.toml powinien byc dostepny TYLKO dla konta, na ktorym dziala aplikacja, i administratora.
+
+[server]
+# 127.0.0.1 = tylko ten komputer. Na serwerze: "0.0.0.0" (cala siec wewnetrzna) i KONIECZNIE HTTPS.
+host = "127.0.0.1"
+port = 8000
+# Certyfikat HTTPS (od dzialu IT, z wewnetrznego CA). Puste = HTTP (tylko do testow na localhost!).
+ssl_certfile = ""
+ssl_keyfile = ""
+# Liczba zadan przetwarzanych jednoczesnie (pozostale czekaja w kolejce).
+workers = 4
+
+[auth]
+# "none"    - BEZ LOGOWANIA: kazda przegladarka ma wlasna, odizolowana sesje (pliki sie nie mieszaja).
+#             Uwaga: dostep ma kazdy w sieci wewnetrznej, a dziennik zna tylko adres IP.
+# "windows" - login i haslo Windows/AD, sprawdzane przez system Windows serwera (bez zmian w AD).
+# "local"   - wlasne konta aplikacji (narzedzie: python -m tools.uzytkownicy).
+# "dev"     - BEZ HASLA, tylko do testow; dziala wylacznie gdy host = 127.0.0.1.
+mode = "none"
+# Domena dla trybu "windows" (np. "FIRMA"). Puste = domena serwera.
+domain = ""
+# Opcjonalnie: tylko czlonkowie tej grupy AD maja dostep (np. "FIRMA\\Konwerter-Uzytkownicy").
+allowed_group = ""
+# Uzytkownicy z prawami administratora aplikacji (podglad dziennika). Np. ["FIRMA\\jkowalska"].
+admins = []
+session_minutes = 480
+# Blokada po nieudanych logowaniach.
+max_failed_logins = 5
+lockout_minutes = 10
+
+[files]
+# Katalog roboczy na pliki w trakcie przetwarzania (najlepiej na dysku serwera, nie sieciowym).
+work_dir = "dane_robocze"
+# Po ilu minutach pliki (wejsciowe i wynikowe) sa bezpowrotnie usuwane.
+retention_minutes = 60
+max_upload_mb = 300
+max_files_per_job = 50
+max_active_jobs_per_user = 5
+
+[audit]
+log_dir = "logi"
+# Czy zapisywac nazwy plikow w dzienniku (moga zawierac dane osobowe, np. nazwisko).
+log_filenames = false
+
+[libreoffice]
+# Sciezka do soffice.exe - potrzebna do: .ods, Excel/Word -> PDF. Puste = funkcje wylaczone.
+path = ""
+
+[ocr]
+# Odczyt skanow (PDF-skan, JPG, PNG, TIFF) - Tesseract dolaczony do aplikacji, bez instalacji i bez internetu.
+enabled = true
+# Puste = wersja dolaczona (ocr\tesseract\tesseract.exe). Mozna wskazac inna. Brak pliku = OCR po prostu wylaczony.
+path = ""
+# Polski plik jezykowy jest dolaczony do aplikacji (nic nie jest pobierane).
+tessdata = "ocr/tessdata"
+# Limit stron skanu w jednym pliku (ok. 5 s na strone).
+max_pages = 100
+
+# Docelowe bazy SQL Server. Mozna dodac wiele sekcji [[sql_targets]].
+# Uzytkownicy wybieraja baze z listy i nigdy nie widza hasla.
+# [[sql_targets]]
+# name = "Archiwum"                       # nazwa widoczna dla uzytkownikow
+# server = "SQLSRV01\\INSTANCJA"
+# database = "Archiwum"
+# schema = "import"
+# driver = "ODBC Driver 17 for SQL Server"
+# # Wariant 1 (zalecany): konto Windows, na ktorym dziala aplikacja -> trusted = true
+# trusted = true
+# # Wariant 2: login SQL. Haslo zaszyfrowane DPAPI: python -m tools.zaszyfruj_haslo
+# # trusted = false
+# # username = "konwerter_app"
+# # password_dpapi = "..."
+# encrypt = "yes"                      # szyfrowanie polaczenia
+# trust_server_certificate = "yes"
+# allowed_group = ""                   # opcjonalnie: tylko ta grupa AD widzi te baze

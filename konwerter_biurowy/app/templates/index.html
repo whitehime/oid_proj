@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% set tool = None %}
+{% block title %}Moje pliki - Konwerter biurowy{% endblock %}
+{% block content %}
+<h1>Moje pliki</h1>
+<p class="muted">Widzisz tylko zadania z tej przeglądarki. Pliki są automatycznie i trwale usuwane
+  po {{ retention }} min od zakończenia – pobierz wyniki wcześniej.</p>
+<section id="jobs" class="jobs" data-empty="Nie masz jeszcze żadnych wyników. Zacznij od „Konwertera plików” albo „Masowego konwertera” w menu po lewej."></section>
+{% endblock %}

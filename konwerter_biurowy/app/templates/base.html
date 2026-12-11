@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{ s.csrf if s else '' }}">
+<title>{% block title %}Konwerter biurowy{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><span class="logo">K</span> Konwerter biurowy</a>
+  <span class="badge-local" title="Pliki są przetwarzane wyłącznie na serwerze firmy. Nic nie trafia do internetu.">
+    🔒 Tylko sieć wewnętrzna
+  </span>
+  {% if s %}
+  <div class="user">
+    {% if s.is_admin %}<a href="/dziennik">Dziennik</a>{% endif %}
+    {% if anon %}
+      <form method="post" action="/wyloguj" class="end-session">
+        <button class="btn-end" title="Usuwa z serwera wszystkie Twoje pliki i rozpoczyna nową sesję. Używaj na wspólnych komputerach.">
+          🧹 Zakończ i usuń moje pliki</button>
+      </form>
+    {% else %}
+      <span class="who">{{ s.user }}</span>
+      <form method="post" action="/wyloguj"><button class="link">Wyloguj</button></form>
+    {% endif %}
+  </div>
+  {% endif %}
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Menu">
+    <a href="/" class="nav-start {{ 'active' if page == 'start' else '' }}"><span class="nav-ico">🏠</span><span>Start</span></a>
+    <div class="side-group">Konwersja</div>
+    {% for t in featured %}
+      <a href="/narzedzie/{{ t.id }}" class="nav-main {{ 'active' if tool and tool.id == t.id else '' }}">
+        <span class="nav-ico">{{ t.icon }}</span><span>{{ t.short }}<small>{{ t.subtitle }}</small></span></a>
+    {% endfor %}
+    {% for g, tools in groups.items() %}
+      <div class="side-group">{{ g }}</div>
+      {% for t in tools %}
+        <a href="/narzedzie/{{ t.id }}" class="nav-tool {{ 'active' if tool and tool.id == t.id else '' }}">
+          <span class="nav-ico">{{ t.icon }}</span><span>{{ t.short }}</span></a>
+      {% endfor %}
+    {% endfor %}
+    <div class="side-group">Wyniki</div>
+    <a href="/moje-pliki" class="nav-files {{ 'active' if page == 'moje' else '' }}">
+      <span class="nav-ico">📥</span><span>Moje pliki<small>wyniki do pobrania</small></span></a>
+  </nav>
+  <main>{% block content %}{% endblock %}</main>
+</div>
+</body>
+</html>

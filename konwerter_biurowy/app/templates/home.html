@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% set tool = None %}
+{% block title %}Start - Konwerter biurowy{% endblock %}
+{% block content %}
+<h1 class="home-title">Co chcesz zrobić?</h1>
+<p class="muted">Kliknij zadanie. Wszystko dzieje się na serwerze firmy – pliki nie trafiają do internetu.</p>
+
+<ol class="howto" aria-label="Jak to działa">
+  <li><span class="step-no">1</span> Wybierz pliki</li>
+  <li><span class="step-no">2</span> Wskaż, na jaki format</li>
+  <li><span class="step-no">3</span> Kliknij przycisk i pobierz wynik</li>
+</ol>
+
+<div class="home-big">
+  {% for t in featured %}
+  <a class="home-card big" href="/narzedzie/{{ t.id }}">
+    <span class="hc-ico" aria-hidden="true">{{ t.icon }}</span>
+    <span class="hc-body">
+      <strong>{{ t.name }}</strong>
+      <span>{{ t.description }}</span>
+    </span>
+    <span class="hc-go" aria-hidden="true">→</span>
+  </a>
+  {% endfor %}
+</div>
+
+{% for g, tools in groups.items() %}
+<h2>{{ g }}</h2>
+<div class="home-grid">
+  {% for t in tools %}
+  <a class="home-card" href="/narzedzie/{{ t.id }}">
+    <span class="hc-ico" aria-hidden="true">{{ t.icon }}</span>
+    <span class="hc-body"><strong>{{ t.short }}</strong><span>{{ t.subtitle }}</span></span>
+  </a>
+  {% endfor %}
+</div>
+{% endfor %}
+
+<h2>Wyniki</h2>
+<div class="home-grid">
+  <a class="home-card" href="/moje-pliki">
+    <span class="hc-ico" aria-hidden="true">📥</span>
+    <span class="hc-body"><strong>Moje pliki</strong><span>gotowe pliki do pobrania (przez {{ retention }} min)</span></span>
+  </a>
+</div>
+{% endblock %}

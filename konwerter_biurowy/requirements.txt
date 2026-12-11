@@ -1,0 +1,19 @@
+# Wersje przypiete - aktualizacje swiadomie, po sprawdzeniu (pip-audit).
+# Wszystkie biblioteki dzialaja lokalnie, bez polaczen z internetem.
+fastapi==0.165.2
+starlette==1.10.0
+uvicorn==0.55.0
+python-multipart==0.0.34
+Jinja2==3.1.6
+openpyxl==3.1.5
+defusedxml==0.7.1        # ochrona parsera XML w plikach .xlsx (openpyxl uzywa automatycznie)
+xlrd==2.0.2              # tylko stare pliki .xls
+dbfread==2.0.7           # odczyt DBF / FoxPro (zapis DBF: wlasny modul app/converters/dbf_writer.py)
+pypdf==7.3.0
+pdfplumber==0.11.11
+pypdfium2==5.15.2        # PDF -> obraz strony (OCR skanow)
+pillow==13.0.0           # obrazy (OCR skanow)
+numpy==2.5.5             # wykrywanie linii tabeli na skanie
+pandas==3.1.2             # warstwa posrednia DataFrame (dowolny format -> dowolny)
+fpdf2==2.9.0             # zapis tabel do PDF
+pyodbc==5.5.0            # SQL Server (wymaga "ODBC Driver 17/18 for SQL Server")

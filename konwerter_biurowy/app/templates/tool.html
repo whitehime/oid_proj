@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block title %}{{ tool.name }} - Konwerter biurowy{% endblock %}
+
+{% macro render_opt(o, nolabel=False) %}
+<div class="opt opt-{{ o.type }}" data-show-if='{{ o.show_if|tojson }}'>
+  {% if o.type == "checkbox" %}
+    <label class="check"><input type="checkbox" name="{{ o.name }}" value="1" {{ 'checked' if o.default else '' }}> {{ o.label }}</label>
+  {% elif o.type == "tiles" %}
+    {% if not nolabel %}<div class="opt-label">{{ o.label }}</div>{% endif %}
+    <div class="tiles" role="radiogroup" aria-label="{{ o.label }}">
+      {% for v, l in o.choices.items() %}
+      <label class="tile" data-tile-if='{{ o.choice_show_if.get(v, {})|tojson }}'>
+        <input type="radio" name="{{ o.name }}" value="{{ v }}" {{ 'checked' if v == o.default else '' }}>
+        {% if o.icons.get(v) %}<span class="tile-ico" aria-hidden="true">{{ o.icons[v] }}</span>{% endif %}
+        <span class="tile-name">{{ l }}</span>
+        {% if o.hints.get(v) %}<span class="tile-hint">{{ o.hints[v] }}</span>{% endif %}
+      </label>
+      {% endfor %}
+    </div>
+  {% elif o.type == "select" %}
+    <label>{{ o.label }}
+      <select name="{{ o.name }}">
+        {% for v, l in o.choices.items() %}<option value="{{ v }}" {{ 'selected' if v == o.default else '' }}>{{ l }}</option>{% endfor %}
+      </select>
+    </label>
+  {% else %}
+    <label>{{ o.label }}<input type="text" name="{{ o.name }}" value="{{ o.default or '' }}" maxlength="{{ o.max_len }}"></label>
+  {% endif %}
+  {% if o.help %}<div class="fine">{{ o.help }}</div>{% endif %}
+</div>
+{% endmacro %}
+
+{% block content %}
+{% set ns = namespace(n=1) %}
+<div class="tool-head">
+  <span class="tool-ico" aria-hidden="true">{{ tool.icon }}</span>
+  <div>
+    <h1>{{ tool.name }}</h1>
+    <p class="muted">{{ tool.description }}</p>
+  </div>
+</div>
+
+<form id="tool-form" class="tool-form" data-tool="{{ tool.id }}" data-ordered="{{ '1' if tool.ordered else '0' }}"
+      data-max-mb="{{ max_mb }}" data-max-files="{{ max_files }}" data-accept="{{ tool.accept|join(',') }}"
+      data-source-ext='{{ source_ext|tojson }}' data-action="{{ tool.action }}">
+
+  <section class="step-box">
+    <div class="step"><span class="step-no">{{ ns.n }}</span> Wybierz {{ 'pliki' if tool.multiple else 'plik' }}</div>
+    <div id="drop" class="drop" tabindex="0" role="button" aria-label="Wybierz pliki z komputera">
+      <input id="file-input" type="file" {{ 'multiple' if tool.multiple else '' }} accept="{{ tool.accept|join(',') }}" hidden>
+      <div class="drop-empty">
+        <div class="drop-ico" aria-hidden="true">📂</div>
+        <div class="drop-title">Przeciągnij {{ 'pliki' if tool.multiple else 'plik' }} tutaj</div>
+        <div class="drop-or">albo</div>
+        <span class="btn-pick">Wybierz z komputera…</span>
+        <div class="fine drop-allowed">Dozwolone: {{ tool.accept|join(', ') }} · maks. {{ max_mb }} MB
+          {%- if tool.multiple %} · do {{ max_files }} plików naraz{% endif %}</div>
+        {% if '.png' in tool.accept %}<div class="fine">🔍 Skany i zdjęcia (PDF, JPG, JFIF, PNG, TIFF) odczyta OCR – na tym serwerze, bez internetu.</div>{% endif %}
+        {% if '.dbf' in tool.accept %}<div class="fine">Plik DBF dodaj razem z plikiem memo (.fpt / .dbt) – albo spakuj je do ZIP.</div>{% endif %}
+      </div>
+      <div class="drop-full">
+        <div class="drop-ok"><span class="ok-ico" aria-hidden="true">✓</span> <span id="drop-count"></span></div>
+        <div class="fine">Kliknij tutaj lub przeciągnij kolejne pliki, aby dodać je do listy.</div>
+      </div>
+    </div>
+    <ul id="file-list" class="file-list" aria-live="polite"></ul>
+    <div id="detected" class="fine detected" hidden></div>
+    <div id="file-tools" class="file-tools" hidden>
+      {% if src_options %}<button id="preview-btn" class="btn btn-outline" type="button">👁 Podgląd danych <span class="fine">(pierwsze 100 wierszy)</span></button>{% endif %}
+      <button id="clear-files" class="btn btn-ghost" type="button">✕ Wyczyść listę</button>
+    </div>
+    {% if tool.ordered %}<p class="fine">Kolejność plików ma znaczenie – zmień ją strzałkami ↑ ↓.</p>{% endif %}
+  </section>
+
+  {% if main_opts %}
+  {% set ns.n = ns.n + 1 %}
+  {% set first_tiles = main_opts[0].type == 'tiles' %}
+  <section class="step-box">
+    <div class="step"><span class="step-no">{{ ns.n }}</span> {{ main_opts[0].label if first_tiles else 'Ustawienia' }}</div>
+    <div class="opts-main">
+      {% for o in main_opts %}{{ render_opt(o, nolabel=(loop.first and first_tiles)) }}{% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if format_opt %}
+  {% set ns.n = ns.n + 1 %}
+  <section class="step-box">
+    <div class="step"><span class="step-no">{{ ns.n }}</span> {{ format_opt.label }}</div>
+    {{ render_opt(format_opt, nolabel=True) }}
+    {% if fmt_opts %}
+    <div class="fmt-opts">
+      {% for o in fmt_opts %}{{ render_opt(o) }}{% endfor %}
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if src_options %}
+  <details class="advanced" id="advanced">
+    <summary>⚙ Ustawienia odczytu plików <span class="fine">– opcjonalne, zwykle wszystko rozpoznaje się samo</span></summary>
+    <div class="adv-body">
+      {% for o in src_options %}{{ render_opt(o) }}{% endfor %}
+    </div>
+  </details>
+  {% endif %}
+
+  <div class="actions">
+    <button id="submit" class="btn btn-primary btn-big" type="submit" disabled>▶ {{ tool.action }}</button>
+    <div class="actions-text">
+      <span id="summary" class="summary">Najpierw wybierz pliki (krok 1).</span>
+      <span id="form-msg" class="form-msg" role="status"></span>
+    </div>
+  </div>
+</form>
+
+<section id="result" class="result" hidden tabindex="-1"></section>
+<p class="fine">🔒 Pliki trafiają tylko na serwer firmy, do katalogu dostępnego wyłącznie dla tej przeglądarki,
+  i są trwale usuwane po {{ retention }} min (pliki źródłowe – zaraz po przetworzeniu).</p>
+
+<dialog id="preview-dlg" class="preview-dlg" aria-labelledby="pv-title">
+  <div class="pv-head">
+    <h2 id="pv-title">Podgląd danych</h2>
+    <button class="icon-btn pv-close" type="button" data-close title="Zamknij (Esc)">✕</button>
+  </div>
+  <div class="pv-bar">
+    <label id="pv-table-wrap" hidden>Tabela / arkusz <select id="pv-table"></select></label>
+    <label id="pv-enc-wrap" hidden>Kodowanie polskich znaków <select id="pv-enc"></select></label>
+    <span id="pv-info" class="pv-info"></span>
+  </div>
+  <div id="pv-msgs"></div>
+  <div class="pv-table table-wrap" id="pv-body"></div>
+  <div class="pv-foot">
+    <span class="fine">Podgląd nic nie zapisuje – pliki do podglądu są od razu usuwane z serwera.</span>
+    <button class="btn btn-primary" type="button" data-close>Zamknij</button>
+  </div>
+</dialog>
+{% endblock %}

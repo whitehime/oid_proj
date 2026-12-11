@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+config.toml
+dane_robocze/
+dane_aplikacji/
+logi/
+
+# dane i pliki, ktore nigdy nie powinny trafic do repozytorium
+pliki_testowe/
+rozmowy_codex/
+.claude/

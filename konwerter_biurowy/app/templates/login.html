@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logowanie - Konwerter biurowy</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-body">
+<form class="login-card" method="post" action="/logowanie" autocomplete="on">
+  <div class="brand big"><span class="logo">K</span> Konwerter biurowy</div>
+  <p class="muted">
+    {% if mode == "windows" %}Zaloguj się tym samym loginem i hasłem co do komputera (np. FIRMA\jan.kowalski).
+    {% elif mode == "local" %}Zaloguj się kontem nadanym przez administratora aplikacji.
+    {% else %}<strong>Tryb testowy</strong> – wpisz dowolny login, hasło nie jest sprawdzane.{% endif %}
+  </p>
+  {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+  <label>Login<input name="login" required autofocus autocomplete="username" maxlength="200"></label>
+  {% if mode != "dev" %}
+  <label>Hasło<input name="haslo" type="password" required autocomplete="current-password" maxlength="500"></label>
+  {% endif %}
+  <button class="primary" type="submit">Zaloguj</button>
+  <p class="fine">🔒 Pliki są przetwarzane wyłącznie na serwerze firmy i automatycznie usuwane.
+    Hasło nie jest nigdzie zapisywane.</p>
+</form>
+</body>
+</html>

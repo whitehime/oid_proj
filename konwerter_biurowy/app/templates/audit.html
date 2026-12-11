@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% set tool = None %}
+{% block content %}
+<h1>Dziennik zdarzeń</h1>
+<p class="muted">Ostatnie zdarzenia (bez treści plików). Pełny dziennik: katalog logi na serwerze.</p>
+<div class="table-wrap">
+<table class="grid">
+  <thead><tr><th>Czas</th><th>Zdarzenie</th><th>Użytkownik</th><th>Szczegóły</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr><td>{{ r.czas }}</td><td>{{ r.zdarzenie }}</td><td>{{ r.uzytkownik or '' }}</td>
+      <td class="small">{% for k, v in r.items() if k not in ('czas', 'zdarzenie', 'uzytkownik') %}{{ k }}={{ v }} {% endfor %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}
