@@ -19,7 +19,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from . import audit
+from . import audit, corrections
 from .auth import COOKIE_NAME, AuthError, AuthManager, Session
 from .config import load_config
 from .jobs import InputFile, JobContext, JobManager, UserError, safe_filename
@@ -375,6 +375,58 @@ async def download(request: Request, job_id: str, nr: int):
     audit.log("pobranie", s.user, zadanie=job.id[:8], nr=nr)
     return FileResponse(out.path, filename=out.name, media_type="application/octet-stream",
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(out.name)}"})
+
+
+# ---------------- poprawianie odczytu OCR ----------------
+
+@app.get("/api/zadania/{job_id}/poprawki")
+async def corrections_data(request: Request, job_id: str):
+    _, job = _job_or_404(request, job_id)
+    if job.status != "gotowe":
+        raise HTTPException(409, "Zadanie nie jest zakończone.")
+    try:
+        return await run_in_threadpool(corrections.editor_data, job)
+    except UserError as e:
+        raise HTTPException(404, str(e)) from None
+
+
+@app.get("/api/zadania/{job_id}/strona/{n}")
+async def corrections_page(request: Request, job_id: str, n: int):
+    _, job = _job_or_404(request, job_id)
+    p = corrections.page_path(job, n) if job.editable else None
+    if p is None or p.resolve().parent != (job.dir / corrections.DIR).resolve():
+        raise HTTPException(404, "Brak obrazu strony.")
+    return FileResponse(p, media_type="image/jpeg")
+
+
+@app.post("/api/zadania/{job_id}/poprawki")
+async def corrections_save(request: Request, job_id: str):
+    s, job = _job_or_404(request, job_id)
+    require_csrf(request, s)
+    try:
+        body = await request.json()
+        changes = body.get("zmiany", []) if isinstance(body, dict) else None
+        if not isinstance(changes, list):
+            raise UserError("Nieprawidłowe dane poprawek.")
+
+        def save():
+            with corrections.LOCK:          # dwa klikniecia "Zapisz" naraz nie nadpisza sobie zmian
+                if job.status != "gotowe" or not job.editable:
+                    raise UserError("Tego zadania nie można teraz poprawić – odśwież stronę.")
+                changed, left = corrections.apply(job, changes, bool(body.get("sprawdzone")))
+                note = (f"Zapisano poprawki: zmieniono {changed} "
+                        + ("komórkę" if changed == 1 else "komórki" if 2 <= changed % 10 <= 4 and not 12 <= changed % 100 <= 14
+                           else "komórek") + ". "
+                        + (f"Niepewnych (żółtych) zostało: {left}." if left else "Żółte oznaczenia usunięto – dane sprawdzone."))
+                jobs.redo(job, corrections.frames(job), note)
+                return changed, left
+        changed, left = await run_in_threadpool(save)
+    except UserError as e:
+        return JSONResponse({"blad": str(e)}, status_code=400)
+    except ValueError:
+        return JSONResponse({"blad": "Nieprawidłowe dane poprawek."}, status_code=400)
+    audit.log("poprawki_ocr", s.user, zadanie=job.id[:8], zmienionych=changed, niepewnych_zostalo=left)
+    return {"ok": True}
 
 
 @app.post("/api/zadania/{job_id}/anuluj")

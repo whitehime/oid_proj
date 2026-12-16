@@ -75,9 +75,12 @@ def is_uncertain(v: Any) -> bool:
     return isinstance(v, _Uncertain)
 
 
-def mark_uncertain(v: Any) -> Any:
+def mark_uncertain(v: Any, weak: list[tuple[int, int]] | None = None) -> Any:
+    """Oznacza wartosc jako niepewna. weak: fragmenty tekstu (poczatek, koniec), ktorych OCR nie byl pewny."""
     if isinstance(v, str):
-        return UncertainStr(v)
+        u = UncertainStr(v)
+        u.weak = [(a, b) for a, b in (weak or []) if 0 <= a < b <= len(v)]
+        return u
     if isinstance(v, bool):
         return v
     if isinstance(v, int):
@@ -87,6 +90,20 @@ def mark_uncertain(v: Any) -> Any:
     if isinstance(v, dt.date) and not isinstance(v, dt.datetime):
         return UncertainDate(v.year, v.month, v.day)
     return v
+
+
+def weak_spans(v: Any) -> list[tuple[int, int]]:
+    """Niepewne fragmenty tekstu; brak szczegolow = caly tekst."""
+    if not is_uncertain(v) or not isinstance(v, str):
+        return []
+    return list(getattr(v, "weak", None) or [(0, len(v))])
+
+
+def with_prefix(prefix: str, v: Any) -> Any:
+    """prefix + tekst, z zachowaniem oznaczen niepewnych slow."""
+    if not is_uncertain(v):
+        return prefix + v
+    return mark_uncertain(prefix + v, [(a + len(prefix), b + len(prefix)) for a, b in weak_spans(v)])
 
 
 def plain_value(v: Any) -> Any:

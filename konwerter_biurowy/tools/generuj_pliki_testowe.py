@@ -424,6 +424,33 @@ def gen_zdjecie() -> None:
     (out / "zdjecie_pisma_WZOR.txt").write_text("\n".join(x for x in PISMO if x), encoding="utf-8")
 
 
+def gen_zdjecie_tabeli() -> None:
+    """Zdjecie tabeli telefonem: kartka pod katem (perspektywa), na boku, z cieniem, na ciemnym tle."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    out = OUT / "skany"
+    page = Image.open(out / "skan_do_gory_nogami.png").rotate(180).convert("L")
+    p = np.asarray(page, dtype=np.float32)
+    ph, pw = p.shape
+    H, W = int(ph * 1.15), int(pw * 1.2)
+    corners = [(0.10 * W, 0.06 * H), (0.92 * W, 0.07 * H), (0.93 * W, 0.97 * H), (0.12 * W, 0.95 * H)]
+    a, b = [], []
+    for (x, y), (u, v) in zip(corners, [(0, 0), (pw, 0), (pw, ph), (0, ph)]):
+        a += [[x, y, 1, 0, 0, 0, -u * x, -u * y], [0, 0, 0, x, y, 1, -v * x, -v * y]]
+        b += [u, v]
+    h = np.linalg.solve(np.array(a), np.array(b))
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    d = h[6] * xx + h[7] * yy + 1
+    u, v = (h[0] * xx + h[1] * yy + h[2]) / d, (h[3] * xx + h[4] * yy + h[5]) / d
+    ok = (u >= 0) & (u < pw - 1) & (v >= 0) & (v < ph - 1)
+    paper = p[np.clip(v, 0, ph - 1).astype(int), np.clip(u, 0, pw - 1).astype(int)]
+    img = np.where(ok, (paper * 0.75 + 55) * (0.8 - 0.25 * (xx / W) * (1 - yy / H)), 40 + 10 * np.sin(xx / 7))
+    img = np.clip(img + np.random.default_rng(3).normal(0, 5, img.shape), 0, 255).astype(np.uint8)
+    im = Image.fromarray(img).filter(ImageFilter.GaussianBlur(0.8)).rotate(90, expand=True)
+    im.resize((2400, round(2400 * im.height / im.width)), Image.LANCZOS).save(out / "zdjecie_tabeli.jpg", quality=85)
+
+
 if __name__ == "__main__":
     (OUT / "dbf").mkdir(parents=True, exist_ok=True)
     gen_dbf()
@@ -431,6 +458,7 @@ if __name__ == "__main__":
     gen_pdf()
     gen_scans()
     gen_zdjecie()
+    gen_zdjecie_tabeli()
     for p in sorted(OUT.rglob("*")):
         if p.is_file():
             print(f"{p.relative_to(OUT)}  ({p.stat().st_size // 1024} KB)")

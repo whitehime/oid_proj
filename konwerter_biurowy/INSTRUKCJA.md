@@ -42,8 +42,10 @@ Wystarczy wgrać skan tak jak każdy inny plik. Aplikacja sama rozpoznaje, że P
 
 - **Wynik zawsze trzeba porównać z oryginałem, zwłaszcza kwoty i numery.** OCR może się pomylić także w komórkach, których nie oznaczył.
 - **Pisma** (tekst bez tabeli, także zdjęcie z telefonu) najlepiej zapisać do Worda. Układ graficzny, pogrubienia i pieczątki nie są przenoszone, tylko tekst. Z dokumentu, w którym są tabele, przenoszone są same tabele.
-- **Żółte komórki** (w podglądzie, w Excelu i w Wordzie) to miejsca, w których OCR nie był pewny. `???` oznacza, że w komórce coś jest wydrukowane, ale nie dało się tego odczytać. W CSV, JSON, DBF, PDF i SQL żółtych oznaczeń nie ma, dlatego skany najlepiej najpierw zapisać do Excela (tabele) lub Worda (pisma) i sprawdzić.
+- **Sprawdź i popraw odczyt.** Po konwersji skanu pojawia się przycisk „✎ Sprawdź i popraw odczyt”. Otwiera okno, w którym po lewej jest zdjęcie strony (wyprostowane), a po prawej odczytane dane. Kliknięcie komórki zaznacza na zdjęciu ramką to miejsce. Przyciski „Poprzednia/Następna niepewna” przeskakują po żółtych komórkach. Po zapisaniu poprawek pliki wynikowe powstają od nowa (w tym samym formacie). Zdjęcia stron są usuwane razem z zadaniem, tak jak pliki wynikowe. Okna nie ma dla importu do SQL Servera (dane są już w bazie) ani dla bardzo dużych zadań (ponad 300 000 komórek).
+- **Żółte komórki** (w podglądzie, w Excelu i w Wordzie) to miejsca, w których OCR nie był pewny. W Wordzie i w oknie poprawiania podświetlone są tylko niepewne słowa. Słowo jest niepewne, gdy OCR ocenił je nisko albo gdy nie ma go w słowniku języka polskiego, a OCR nie był go w pełni pewny (tak wychwytywane są literówki typu „rozpoczęcle”). Data typu 31.13.2025 też jest oznaczana. `???` oznacza, że w komórce coś jest wydrukowane, ale nie dało się tego odczytać. W CSV, JSON, DBF, PDF i SQL żółtych oznaczeń nie ma, dlatego skany najlepiej najpierw zapisać do Excela (tabele) lub Worda (pisma) i sprawdzić.
 - **PESEL i NIP** są sprawdzane sumą kontrolną. Numer z błędną sumą jest oznaczany na żółto.
+- **Zdjęcia z telefonu:** aplikacja sama odcina tło (biurko), prostuje kartkę zrobioną pod kątem i obraca stronę leżącą bokiem. Najlepiej robić zdjęcie z góry, przy dobrym świetle, tak aby cała kartka była widoczna.
 - **Najlepsze skany:** 300 dpi, prosto położona kartka, tabela z ramkami. Tekst pisany ręcznie praktycznie się nie odczyta. Gdy skan jest zbyt słaby, pojawia się ostrzeżenie, żeby zeskanować dokument ponownie.
 - **Czas:** ok. 5 s na stronę, a ok. 15 s, gdy strona leży bokiem lub do góry nogami. Limit stron w pliku ustawia `max_pages` w sekcji `[ocr]`.
 - **Podgląd** skanu pokazuje tylko pierwszą stronę. Konwersja obejmuje wszystkie.
@@ -105,7 +107,7 @@ Następnie w `config.toml` dodaj sekcję `[[sql_targets]]` (wzór jest w `config
 
 ### OCR – odczyt skanów
 
-**Nic nie trzeba instalować.** Tesseract 5.4.0.20240606 (64-bit, wydanie UB Mannheim, licencja Apache 2.0) jest dołączony w `ocr/tesseract`, a polski plik językowy w `ocr/tessdata`. Kopiuje się razem z katalogiem aplikacji, bez wpisów w systemie i bez uprawnień administratora. Sumy kontrolne plików są w `ocr/tesseract/SHA256SUMS.txt`.
+**Nic nie trzeba instalować.** Tesseract 5.4.0.20240606 (64-bit, wydanie UB Mannheim, licencja Apache 2.0) jest dołączony w `ocr/tesseract`, a polski plik językowy w `ocr/tessdata`. Słownik do wykrywania literówek (`ocr/tessdata/pol_slowa.txt.gz`, ok. 385 tys. słów) to lista słów wyciągnięta z tego samego pliku językowego (`combine_tessdata -u` i `dawg2wordlist`), więc nie pochodzi z żadnego dodatkowego źródła. Kopiuje się razem z katalogiem aplikacji, bez wpisów w systemie i bez uprawnień administratora. Sumy kontrolne plików są w `ocr/tesseract/SHA256SUMS.txt`.
 
 - Jeżeli na serwerze działa AppLocker, WDAC lub podobna blokada programów, trzeba dopuścić `ocr\tesseract\tesseract.exe` (tak samo jak `python.exe`).
 - Aktualizacja: podmień pliki w `ocr/tesseract` albo wskaż inną wersję w `config.toml`, w sekcji `[ocr]`, jako `path`.

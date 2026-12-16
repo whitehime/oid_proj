@@ -329,3 +329,37 @@ details.msgs.has-warn summary { color: var(--warn); }
 /* komorki niepewne po OCR */
 table.grid td.unsure, .pv-table tbody tr:nth-child(even) td.unsure { background: #ffff66; }
 .alert.warn.ocr { border-left: 4px solid #d99000; font-weight: 600; }
+
+/* okno poprawiania odczytu OCR */
+.fix-call { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0; padding: 12px 14px;
+  border: 2px solid #d99000; border-radius: 10px; background: #fff8e6; }
+.btn-fix { background: #d99000; color: #fff; border: none; font-weight: 700; padding: 10px 16px; border-radius: 8px; cursor: pointer; }
+.btn-fix:hover { background: #b87800; }
+.fix-dlg { width: 96vw; max-width: 1800px; height: 92vh; padding: 0; border: none; border-radius: 12px;
+  display: none; flex-direction: column; }
+.fix-dlg[open] { display: flex; }
+.fix-dlg::backdrop { background: rgba(0, 0, 0, .55); }
+.fix-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fix-bar .spacer, .fix-foot .spacer { flex: 1; }
+.fix-count { font-weight: 600; }
+.fix-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0;
+  border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; }
+.fix-page { overflow: auto; background: #5a5f66; position: relative; }
+.fix-img-wrap { position: relative; width: 100%; }
+.fix-img-wrap img { display: block; width: 100%; height: auto; background: #fff; }
+.fix-band { position: absolute; left: 0; right: 0; border: 2px solid #e02020; background: rgba(255, 220, 0, .15);
+  box-shadow: 0 0 0 2000px rgba(0, 0, 0, .12); pointer-events: none; }
+.fix-noimg { color: #fff; padding: 24px; }
+.fix-grid { overflow: auto; margin: 0; max-height: none; border: none; border-left: 1px solid #ccc; }
+.fix-table td[contenteditable] { cursor: text; white-space: pre-wrap; min-width: 40px; }
+.fix-table td[contenteditable]:focus { outline: 3px solid #1d5fd1; outline-offset: -3px; background: #eef4ff; }
+.fix-table td.unsure { background: #fff7b0; }
+.fix-table td.edited { background: #d6f5d6; }
+.fix-table tr.sel td.rn { background: #1d5fd1; color: #fff; }
+.fix-table mark.weak { background: #ffd43b; padding: 0 1px; border-radius: 2px; }
+.fix-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.fix-foot .fine { flex-basis: 100%; }
+@media (max-width: 900px) { .fix-split { grid-template-columns: 1fr; grid-template-rows: 40% 60%; } }
+.pv-bar.fix-bar { align-items: center; padding-bottom: 10px; }
+.pv-bar.fix-bar label { flex-direction: row; align-items: center; gap: 6px; }
+.fix-checked { display: flex; align-items: center; gap: 6px; font-weight: 600; }

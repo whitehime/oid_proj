@@ -96,6 +96,10 @@ class Job:
     error: str = ""
     cancel_requested: bool = False
     finished: float | None = None
+    editable: bool = False       # po OCR: mozna poprawic odczyt w oknie poprawiania
+    corrected: int = 0           # ile razy zapisano poprawki
+    options: dict = field(default_factory=dict, repr=False)
+    handler: Any = field(default=None, repr=False)
 
     @property
     def active(self) -> bool:
@@ -108,6 +112,7 @@ class Job:
             "podglady": self.previews, "blad": self.error,
             "utworzono": time.strftime("%Y-%m-%d %H:%M", time.localtime(self.created)),
             "wyniki": [{"nr": i, "nazwa": o.name, "rozmiar": o.size} for i, o in enumerate(self.outputs)],
+            "poprawki": self.editable and self.status == "gotowe", "poprawiono": self.corrected,
         }
 
 
@@ -139,6 +144,10 @@ class JobContext:
     def warn(self, msg: str) -> None:
         if len(self.job.warnings) < 200:
             self.job.warnings.append(msg)
+
+    def warn_many(self, msgs: list[str]) -> None:
+        for m in msgs:
+            self.warn(m)
 
     def info(self, msg: str) -> None:
         self.job.infos.append(msg)
@@ -244,7 +253,22 @@ class JobManager:
         return sorted(jobs, key=lambda j: j.created, reverse=True)
 
     def submit(self, job: Job, handler: Handler, inputs: list[InputFile], options: dict) -> None:
+        job.handler, job.options = handler, options
         self._pool.submit(self._run, job, handler, inputs, options)
+
+    def redo(self, job: Job, groups: Any, note: str) -> None:
+        """Pliki wynikowe na nowo - z poprawionych danych, tym samym narzedziem i z tymi samymi ustawieniami."""
+        with self._lock:
+            if job.active:
+                raise UserError("Zadanie jest jeszcze w toku.")
+            for o in job.outputs:
+                o.path.unlink(missing_ok=True)
+            job.outputs, job.warnings, job.infos, job.previews = [], [], [], []
+            job.status, job.progress, job.message, job.error = "oczekuje", 0, "W kolejce...", ""
+            job.cancel_requested, job.finished = False, None
+            job.corrected += 1
+        options = {**job.options, "_poprawione": groups, "_poprawki_info": note}
+        self._pool.submit(self._run, job, job.handler, [], options)
 
     def _run(self, job: Job, handler: Handler, inputs: list[InputFile], options: dict) -> None:
         if job.cancel_requested:
@@ -282,6 +306,8 @@ class JobManager:
             # Pliki wejsciowe i tymczasowe usuwamy od razu.
             shutil.rmtree(job.dir / "wejscie", ignore_errors=True)
             shutil.rmtree(job.dir / "tmp", ignore_errors=True)
+        if job.status != "gotowe":
+            job.editable = False
         audit.log("zadanie_zakonczone", job.owner, zadanie=job.id[:8], narzedzie=job.tool_id, wynik=result,
                   czas_s=round(time.time() - t0, 1), plikow_wynikowych=len(job.outputs),
                   ostrzezen=len(job.warnings))

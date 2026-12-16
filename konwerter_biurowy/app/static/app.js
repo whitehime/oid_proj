@@ -73,7 +73,7 @@ async function saveAs(url, name, box) {
   }
 }
 
-function renderJob(job, container, { onDelete, openPreview = false, big = false } = {}) {
+function renderJob(job, container, { onDelete, onRedo, openPreview = false, big = false } = {}) {
   container.replaceChildren();
   container.classList.toggle("done", job.status === "gotowe");
   container.classList.toggle("failed", job.status === "blad");
@@ -145,6 +145,14 @@ function renderJob(job, container, { onDelete, openPreview = false, big = false 
     }
     container.append(box);
   }
+  if (job.poprawki) {
+    container.append(el("div", { class: "fix-call" },
+      el("button", { class: "btn btn-fix", type: "button", text: "✎ Sprawdź i popraw odczyt – zdjęcie obok danych",
+        onclick: () => openCorrections(job, onRedo) }),
+      el("span", { class: "fine", text: job.poprawiono
+        ? "Pliki zawierają Twoje poprawki. Możesz poprawić jeszcze raz."
+        : "OCR może się mylić. Tu porównasz odczyt ze zdjęciem i poprawisz błędy przed użyciem pliku." })));
+  }
   if (job.blad) container.append(el("div", { class: "alert error", text: job.blad }));
   // przy wielu plikach komunikaty zwijamy, zeby nie zaslanialy wyniku
   const infos = (job.informacje || []).map(m => el("div", { class: "alert info", text: m }));
@@ -176,6 +184,174 @@ function renderJob(job, container, { onDelete, openPreview = false, big = false 
     }
     container.append(pv);
   }
+}
+
+// ---------- okno poprawiania odczytu OCR: zdjecie strony obok odczytanych danych ----------
+function openCorrections(job, onSaved) {
+  const dlg = el("dialog", { class: "fix-dlg", "aria-label": "Sprawdź i popraw odczyt" });
+  document.body.append(dlg);
+  const close = () => { dlg.close(); dlg.remove(); };
+  const changes = new Map();      // "tabela|wiersz|kolumna" -> nowa wartosc
+  const askClose = () => { if (!changes.size || confirm("Zamknąć bez zapisywania poprawek?")) close(); };
+  dlg.addEventListener("cancel", e => { e.preventDefault(); askClose(); });
+
+  const tableSel = el("select", { "aria-label": "Tabela" });
+  const counter = el("span", { class: "fix-count" });
+  const img = el("img", { alt: "Strona dokumentu", hidden: "" });
+  const band = el("div", { class: "fix-band", hidden: "" });
+  const wrap = el("div", { class: "fix-img-wrap" }, img, band);
+  const pane = el("div", { class: "fix-page" }, wrap);
+  const noImg = el("div", { class: "fix-noimg", text: "Kliknij komórkę po prawej – tutaj pokaże się to miejsce na zdjęciu." });
+  pane.prepend(noImg);
+  const grid = el("div", { class: "fix-grid table-wrap" });
+  const checked = el("input", { type: "checkbox" });
+  const saveBtn = el("button", { class: "btn btn-primary", type: "button", text: "💾 Zapisz poprawki i utwórz pliki na nowo" });
+  const msg = el("span", { class: "err" });
+  let zoom = 1, data = null, current = null, unsure = [], pos = -1;
+
+  const setZoom = z => { zoom = Math.max(1, Math.min(4, z)); wrap.style.width = (zoom * 100) + "%"; };
+  dlg.append(
+    el("div", { class: "pv-head" }, el("h2", { text: "Sprawdź i popraw odczyt" }),
+      el("button", { class: "icon-btn pv-close", type: "button", title: "Zamknij (Esc)", text: "✕", onclick: askClose })),
+    el("div", { class: "pv-bar fix-bar" },
+      el("label", { class: "fix-table-wrap" }, "Tabela ", tableSel),
+      el("button", { class: "btn btn-outline btn-sm", type: "button", text: "◀ Poprzednia niepewna", onclick: () => jump(-1) }),
+      el("button", { class: "btn btn-outline btn-sm", type: "button", text: "Następna niepewna ▶", onclick: () => jump(1) }),
+      counter, el("span", { class: "spacer" }),
+      el("span", { class: "fine", text: "Powiększenie zdjęcia:" }),
+      el("button", { class: "icon-btn", type: "button", title: "Pomniejsz", text: "−", onclick: () => setZoom(zoom - 0.5) }),
+      el("button", { class: "icon-btn", type: "button", title: "Powiększ", text: "+", onclick: () => setZoom(zoom + 0.5) })),
+    el("div", { class: "fix-split" }, pane, grid),
+    el("div", { class: "pv-foot fix-foot" },
+      el("div", { class: "fine", text: "Kliknij komórkę – po lewej zobaczysz to miejsce na zdjęciu. Żółte: OCR nie był pewny. " +
+        "Zielone: poprawione przez Ciebie. Enter = wiersz niżej." }),
+      el("label", { class: "check fix-checked" }, checked, " Wszystko sprawdzone – usuń żółte oznaczenia z plików"),
+      msg, el("span", { class: "spacer" }),
+      el("button", { class: "btn btn-outline", type: "button", text: "Anuluj", onclick: askClose }), saveBtn));
+  grid.append(el("div", { class: "working pad" }, el("span", { class: "spinner" }), el("span", { text: "Wczytywanie…" })));
+  dlg.showModal();
+
+  function showRow(i) {
+    const p = current.pozycje && current.pozycje[i];
+    const page = p && current.obrazy[String(p[0])];
+    if (page == null) { band.hidden = true; noImg.hidden = false; noImg.textContent = "Brak zdjęcia dla tego wiersza."; img.hidden = true; return; }
+    noImg.hidden = true; img.hidden = false;
+    const src = `/api/zadania/${job.id}/strona/${page}`;
+    const place = () => {
+      band.hidden = false;
+      const pad = 0.004;            // ramka obok tekstu, nie na nim
+      band.style.top = (Math.max(0, p[1] - pad) * 100) + "%";
+      band.style.height = (Math.max(0.004, p[2] - p[1]) + 2 * pad) * 100 + "%";
+      const y = p[1] * img.clientHeight - pane.clientHeight / 3;
+      pane.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+    };
+    if (img.getAttribute("src") !== src) { img.onload = place; img.src = src; } else place();
+  }
+
+  function cellKey(r, c) { return `${current.id}|${r}|${c}`; }
+
+  function renderCell(td, text, spans) {
+    td.replaceChildren();
+    let at = 0;
+    for (const [a, b] of (spans || []).slice().sort((x, y) => x[0] - y[0])) {
+      if (b <= at) continue;
+      if (a > at) td.append(text.slice(at, a));
+      td.append(el("mark", { class: "weak", text: text.slice(Math.max(a, at), b) }));
+      at = b;
+    }
+    if (at < text.length) td.append(text.slice(at));
+  }
+
+  function showTable(k) {
+    current = data.tabele[k];
+    const weak = new Map(current.niepewne.map(([i, j, s]) => [i + "," + j, s]));
+    unsure = current.niepewne.map(([i, j]) => [i, j]);
+    pos = -1;
+    const table = el("table", { class: "grid fix-table" });
+    table.append(el("thead", {}, el("tr", {}, el("th", { class: "rn", text: "#" }), ...current.kolumny.map(c => el("th", { text: c })))));
+    const tb = el("tbody");
+    current.wiersze.forEach((row, i) => {
+      const tr = el("tr", { "data-r": String(i) }, el("td", { class: "rn", text: String(i + 1) }));
+      row.forEach((v, j) => {
+        const td = el("td", { "data-c": String(j) });
+        td.contentEditable = "plaintext-only";
+        if (td.contentEditable !== "plaintext-only") td.contentEditable = "true";
+        const key = cellKey(i, j);
+        const w = weak.get(i + "," + j);
+        if (changes.has(key)) { td.textContent = changes.get(key); td.classList.add("edited"); }
+        else { renderCell(td, v, w); if (w) td.classList.add("unsure"); }
+        if (w && w.length) td.title = "OCR nie był pewny zaznaczonych słów";
+        td.addEventListener("focus", () => { showRow(i); tr.classList.add("sel"); });
+        td.addEventListener("click", () => showRow(i));
+        td.addEventListener("blur", () => tr.classList.remove("sel"));
+        td.addEventListener("input", () => {
+          const now = td.textContent;
+          if (now === v) changes.delete(key); else changes.set(key, now);
+          td.classList.toggle("edited", now !== v);
+          updateCount();
+        });
+        td.addEventListener("paste", e => {
+          if (td.contentEditable === "plaintext-only") return;
+          e.preventDefault();
+          document.execCommand("insertText", false, (e.clipboardData || window.clipboardData).getData("text/plain"));
+        });
+        td.addEventListener("keydown", e => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          const below = tb.querySelector(`tr[data-r="${i + (e.shiftKey ? -1 : 1)}"] td[data-c="${j}"]`);
+          if (below) below.focus();
+        });
+        tr.append(td);
+      });
+      tb.append(tr);
+    });
+    table.append(tb);
+    grid.replaceChildren(table);
+    updateCount();
+    if (unsure.length) jump(1); else if (current.wiersze.length) showRow(0);
+  }
+
+  function cell(i, j) { return grid.querySelector(`tr[data-r="${i}"] td[data-c="${j}"]`); }
+  function jump(d) {
+    if (!unsure.length) return;
+    pos = (pos + d + unsure.length) % unsure.length;
+    const td = cell(...unsure[pos]);
+    td.scrollIntoView({ block: "center" });
+    td.focus();
+    showRow(unsure[pos][0]);      // gdy okno przegladarki nie ma fokusu, zdarzenie focus nie przychodzi
+    updateCount();
+  }
+  function updateCount() {
+    const left = unsure.filter(([i, j]) => !changes.has(cellKey(i, j))).length;
+    counter.textContent = unsure.length
+      ? `Niepewne: ${pos >= 0 ? pos + 1 + " z " : ""}${unsure.length}` + (left < unsure.length ? ` · poprawiono ${unsure.length - left}` : "")
+      : "Brak niepewnych komórek";
+    saveBtn.textContent = changes.size ? `💾 Zapisz ${changes.size} ${plural(changes.size, "poprawkę", "poprawki", "poprawek")} i utwórz pliki na nowo`
+                                       : "💾 Zapisz i utwórz pliki na nowo";
+  }
+
+  tableSel.addEventListener("change", () => showTable(parseInt(tableSel.value, 10)));
+  saveBtn.addEventListener("click", async () => {
+    msg.textContent = "";
+    const zmiany = [...changes].map(([k, v]) => { const [t, r, c] = k.split("|"); return { t, r: +r, c: +c, v }; });
+    if (!zmiany.length && !checked.checked) { msg.textContent = "Nie ma zmian do zapisania."; return; }
+    saveBtn.disabled = true;
+    try {
+      await api(`/api/zadania/${job.id}/poprawki`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ zmiany, sprawdzone: checked.checked }) });
+      close();
+      onSaved && onSaved();
+    } catch (e) { msg.textContent = e.message; saveBtn.disabled = false; }
+  });
+
+  api(`/api/zadania/${job.id}/poprawki`).then(d => {
+    data = d;
+    if (!data.tabele.length) { grid.replaceChildren(el("div", { class: "alert info", text: "Brak danych do poprawienia." })); return; }
+    tableSel.replaceChildren(...data.tabele.map((t, k) => el("option", { value: String(k),
+      text: t.nazwa && t.nazwa !== t.plik ? `${t.plik} / ${t.nazwa}` : t.plik })));
+    tableSel.closest("label").hidden = data.tabele.length < 2;
+    showTable(0);
+  }).catch(e => grid.replaceChildren(el("div", { class: "alert error", text: e.message })));
 }
 
 // ---------- strona narzedzia ----------
@@ -424,7 +600,8 @@ function initToolPage(form) {
   async function poll(id) {
     try {
       const job = await api(`/api/zadania/${id}`);
-      renderJob(job, result, { onDelete: () => { result.hidden = true; document.title = baseTitle; }, openPreview: true, big: true });
+      renderJob(job, result, { onDelete: () => { result.hidden = true; document.title = baseTitle; },
+        onRedo: () => poll(id), openPreview: true, big: true });
       if (job.status === "oczekuje" || job.status === "przetwarzanie") {
         document.title = `(${job.postep}%) ${baseTitle}`;
         setTimeout(() => poll(id), 800);
@@ -445,24 +622,26 @@ function initToolPage(form) {
 
 // ---------- lista "Moje pliki" ----------
 function initJobsList(section) {
-  let lastSig = "";
+  let lastSig = "", timer = null;
+  const kick = () => { clearTimeout(timer); lastSig = ""; load(); };
   async function load() {
+    clearTimeout(timer);
     let data;
-    try { data = await api("/api/zadania"); } catch (e) { setTimeout(load, 15000); return; }
+    try { data = await api("/api/zadania"); } catch (e) { timer = setTimeout(load, 15000); return; }
     // odswiezamy widok tylko przy zmianie - zeby nie znikala np. informacja o pobranym pliku
     const sig = JSON.stringify(data.zadania);
     const busy = data.zadania.some(j => j.status === "oczekuje" || j.status === "przetwarzanie");
-    if (sig === lastSig) { setTimeout(load, busy ? 1500 : 15000); return; }
+    if (sig === lastSig) { timer = setTimeout(load, busy ? 1500 : 15000); return; }
     lastSig = sig;
     section.replaceChildren();
     let active = false;
     for (const job of data.zadania) {
       const box = el("div", { class: "job" });
-      renderJob(job, box, { onDelete: () => { box.remove(); lastSig = ""; } });
+      renderJob(job, box, { onDelete: () => { box.remove(); lastSig = ""; }, onRedo: kick });
       section.append(box);
       if (job.status === "oczekuje" || job.status === "przetwarzanie") active = true;
     }
-    setTimeout(load, active ? 1500 : 15000);
+    timer = setTimeout(load, active ? 1500 : 15000);
   }
   load();
 }

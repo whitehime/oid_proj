@@ -428,7 +428,11 @@ def _ocr_settings(ctx: JobContext, force: bool, preview: bool) -> pdf_tools.OcrS
         engine = OcrEngine(Path(ctx.cfg.ocr_path), ctx.cfg.ocr_tessdata, ctx.tmp_dir)
     elif force:
         raise UserError("Odczyt skanów (OCR) nie jest włączony na tym serwerze.")
-    return pdf_tools.OcrSettings(engine, force, ctx.cfg.ocr_max_pages, preview)
+    settings = pdf_tools.OcrSettings(engine, force, ctx.cfg.ocr_max_pages, preview)
+    if not preview and ctx.options.get("format") != "sqlserver":
+        from . import corrections
+        settings.keep = corrections.keeper(ctx)      # obrazy stron do okna poprawiania
+    return settings
 
 
 def load_frames(ctx: JobContext, p0: float = 0, p1: float = 30, only_first_sheet: bool | None = None,
@@ -438,6 +442,16 @@ def load_frames(ctx: JobContext, p0: float = 0, p1: float = 30, only_first_sheet
     max_rows - tryb podglądu: wczytuje tylko pierwsze wiersze (szybko także dla dużych plików).
     """
     o = ctx.options
+    if o.get("_poprawione") is not None:
+        # ponowny zapis po poprawkach z okna poprawiania - dane juz sa, plikow wejsciowych nie ma
+        from . import corrections
+        groups = o["_poprawione"]
+        ctx.warn_many(corrections.ocr_warnings(ctx.job))
+        ctx.info(o.get("_poprawki_info", "Zapisano poprawki."))
+        for name, frames in groups:
+            for df in frames:
+                ctx.preview(name, list(df.columns), preview_rows(df))
+        return groups
     files = expand_zips(ctx, ALL_TABLE_EXT)
     forced = o.get("source", "auto")  # wymuszony format: wszystkie pliki czytane jako ten typ
     memos = {f.stem.lower(): f for f in files if f.ext in (".fpt", ".dbt")}
@@ -512,6 +526,9 @@ def load_frames(ctx: JobContext, p0: float = 0, p1: float = 30, only_first_sheet
             ctx.preview(title + (f" (kodowanie {enc})" if enc and kind == "dbf" else ""),
                         list(frames[0].columns), preview_rows(frames[0]))
         result.append((f.stem, frames))
+    if max_rows is None:
+        from . import corrections
+        corrections.save(ctx, result)
     return result
 
 

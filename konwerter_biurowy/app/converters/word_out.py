@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 from xml.sax.saxutils import escape
 
-from .tables import TableSource, display_value, is_uncertain, plain_value
+from .tables import TableSource, display_value, is_uncertain, plain_value, weak_spans
 
 DOCX_MAX_ROWS = 5000
 _BAD_XML = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
@@ -52,6 +52,26 @@ def _run(text: str, yellow: bool = False, bold: bool = False, size: int = 0) -> 
     parts = re.split(r"\r\n|\r|\n", text)
     body = "<w:br/>".join(f'<w:t xml:space="preserve">{p}</w:t>' for p in parts)
     return f"<w:r>{f'<w:rPr>{pr}</w:rPr>' if pr else ''}{body}</w:r>"
+
+
+def _marked(value: Any, text: str, prefix: str = "", size: int = 0) -> str:
+    """Tekst z podswietlonymi tylko niepewnymi fragmentami (slowami)."""
+    if not is_uncertain(value):
+        return _run(prefix + text, size=size)
+    spans = weak_spans(value) if isinstance(plain_value(value), str) else [(0, len(text))]
+    shift = len(str(plain_value(value))) - len(str(plain_value(value)).lstrip())   # tekst byl przyciety
+    out, pos = _run(prefix, size=size) if prefix else "", 0
+    for a, b in sorted((max(0, a - shift), min(len(text), b - shift)) for a, b in spans):
+        if b <= pos:
+            continue
+        a = max(a, pos)
+        if a > pos:
+            out += _run(text[pos:a], size=size)
+        out += _run(text[a:b], True, size=size)
+        pos = b
+    if pos < len(text):
+        out += _run(text[pos:], size=size)
+    return out
 
 
 def _par(runs: str, pr: str = "") -> str:
@@ -94,12 +114,11 @@ def _prose(src: TableSource, out: Callable[[str], None]) -> None:
         is_item = text.startswith("• ")
         follows = bool(runs) and not is_item and text[0].islower() and last[-1:] not in (".", ":", ";", "!", "?")
         if follows:
-            glue = "" if last.endswith("-") else " "
-            runs += _run(glue + text, is_uncertain(value))
+            runs += _marked(value, text, "" if last.endswith("-") else " ")
         else:
             flush()
             bullet = is_item
-            runs = _run(text, is_uncertain(value))
+            runs = _marked(value, text)
         last = text
     flush()
 
@@ -140,7 +159,7 @@ def _table(src: TableSource, out: Callable[[str], None], width: int, title: bool
                      "Pełne dane – wybierz Excel lub CSV.")
             break
         out("<w:tr><w:trPr><w:cantSplit/></w:trPr>"
-            + "".join(cell(j, _run(_text(v), is_uncertain(v), size=size), right=numeric[j])
+            + "".join(cell(j, _marked(v, _text(v), size=size), right=numeric[j])
                       for j, v in enumerate(r[:len(names)])) + "</w:tr>")
         tick(i + 1)
     out("</w:tbl>")

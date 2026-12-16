@@ -672,3 +672,91 @@ def test_word_ze_zdjecia(client):
     assert j["status"] == "gotowe", j
     root = docx_xml(download(client, jid))
     assert len(list(root.iter(WNS + "tbl"))) == 1 and any("Notatka ze spotkania" in p for p in docx_pars(root))
+
+
+# ---------------- zdjecie tabeli i okno poprawiania ----------------
+
+@wymaga_ocr
+def test_ocr_zdjecie_tabeli_pod_katem(client):
+    """Tabela sfotografowana telefonem: kartka pod katem, na boku, na ciemnym tle."""
+    f = SK / "zdjecie_tabeli.jpg"
+    if not f.exists():
+        pytest.skip("brak zdjęcia testowego")
+    csrf = login(client, "anna")
+    jid, j = run_job(client, csrf, "konwerter", [f], format="xlsx", convert_numbers="1")
+    assert j["status"] == "gotowe", j
+    rows, truth = xlsx_rows(download(client, jid)), wzor("skan_200dpi_WZOR.csv")
+    assert [c.value for c in rows[0]] == ["Strona"] + truth[0]
+    bad = [(c.value, g) for r, t in zip(rows[1:], truth[1:]) for c, g in zip(r[1:], t) if jako_tekst(c.value) != g.replace(" ", "")]
+    assert len(rows) == len(truth) and len(bad) <= 2, bad
+
+
+def wait(client, jid):
+    import time
+    for _ in range(600):
+        j = client.get(f"/api/zadania/{jid}").json()
+        if j["status"] not in ("oczekuje", "przetwarzanie"):
+            return j
+        time.sleep(0.1)
+    raise AssertionError("zadanie nie skonczylo sie")
+
+
+@wymaga_ocr
+def test_okno_poprawiania(client):
+    csrf = login(client, "anna")
+    jid, j = run_job(client, csrf, "konwerter", [SK / "zdjecie_pisma.jfif"], format="docx", convert_numbers="1")
+    assert j["status"] == "gotowe" and j["poprawki"] is True and j["poprawiono"] == 0
+    d = client.get(f"/api/zadania/{jid}/poprawki").json()
+    t = d["tabele"][0]
+    assert t["pismo"] and t["kolumny"] == ["Strona", "Tekst"] and len(t["pozycje"]) == len(t["wiersze"])
+    page = t["obrazy"]["1"]
+    r = client.get(f"/api/zadania/{jid}/strona/{page}")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content[:2] == b"\xff\xd8"
+    assert all(0 <= p[1] < p[2] <= 1 for p in t["pozycje"])
+    assert client.get(f"/api/zadania/{jid}/strona/999").status_code == 404
+    # poprawka: pierwsza linia
+    zmiany = {"zmiany": [{"t": t["id"], "r": 0, "c": 1, "v": "Notatka POPRAWIONA"}], "sprawdzone": True}
+    r = client.post(f"/api/zadania/{jid}/poprawki", json=zmiany, headers={"X-CSRF-Token": csrf, "Origin": "http://testserver"})
+    assert r.status_code == 200, r.text
+    j = wait(client, jid)
+    assert j["status"] == "gotowe" and j["poprawiono"] == 1 and any("zmieniono 1 komórkę" in m for m in j["informacje"])
+    assert any(w.startswith("OCR:") for w in j["ostrzezenia"])
+    root = docx_xml(download(client, jid))
+    pars = [p for p in docx_pars(root) if p]
+    assert pars[0] == "Notatka POPRAWIONA" and not list(root.iter(WNS + "highlight"))
+    # bledne dane
+    bad = {"zmiany": [{"t": t["id"], "r": 9999, "c": 1, "v": "x"}]}
+    r = client.post(f"/api/zadania/{jid}/poprawki", json=bad, headers={"X-CSRF-Token": csrf, "Origin": "http://testserver"})
+    assert r.status_code == 400
+    # bez tokenu CSRF - odrzucone
+    r = client.post(f"/api/zadania/{jid}/poprawki", json=zmiany, headers={"Origin": "http://testserver"})
+    assert r.status_code == 403
+
+
+@wymaga_ocr
+def test_okno_poprawiania_izolacja(client):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    csrf = login(client, "anna")
+    jid, j = run_job(client, csrf, "konwerter", [SK / "skan_200dpi.jpg"], format="xlsx", convert_numbers="1")
+    assert j["poprawki"]
+    t = client.get(f"/api/zadania/{jid}/poprawki").json()["tabele"][0]
+    # liczba poprawiona jako tekst z przecinkiem zostaje liczba
+    kol = t["kolumny"].index("Kwota")
+    zm = {"zmiany": [{"t": t["id"], "r": 0, "c": kol, "v": "1 234,50"}]}
+    client.post(f"/api/zadania/{jid}/poprawki", json=zm, headers={"X-CSRF-Token": csrf, "Origin": "http://testserver"})
+    wait(client, jid)
+    rows = xlsx_rows(download(client, jid))
+    assert rows[1][kol].value == 1234.5
+    other = TestClient(app)
+    login(other, "bartek")
+    assert other.get(f"/api/zadania/{jid}/poprawki").status_code == 404
+    assert other.get(f"/api/zadania/{jid}/strona/0").status_code == 404
+    # zwykly plik (bez OCR) - okna poprawiania nie ma
+    jid2, j2 = run_job(client, csrf, "konwerter", [TESTDATA / "excel" / "dzial_sprzedaz.xlsx"], format="xlsx")
+    assert j2["poprawki"] is False and client.get(f"/api/zadania/{jid2}/poprawki").status_code == 404
+    # usuniecie zadania usuwa tez zdjecia stron
+    from app.main import jobs
+    d = jobs._jobs[jid].dir
+    client.post(f"/api/zadania/{jid}/usun", headers={"X-CSRF-Token": csrf, "Origin": "http://testserver"})
+    assert not d.exists()

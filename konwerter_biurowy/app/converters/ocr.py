@@ -21,7 +21,7 @@ import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
 from ..jobs import UserError
-from .tables import is_uncertain, mark_uncertain
+from .tables import is_uncertain, mark_uncertain, with_prefix
 
 IMAGE_EXT = [".png", ".jpg", ".jpeg", ".jfif", ".tif", ".tiff", ".bmp"]
 DPI = 300
@@ -62,6 +62,7 @@ class Word:
 class OcrEngine:
     def __init__(self, exe: Path, tessdata: Path, tmp_dir: Path, lang: str = "pol", timeout: int = 180):
         self.exe, self.tessdata, self.tmp_dir, self.lang, self.timeout = exe, tessdata, tmp_dir, lang, timeout
+        _load_dictionary(tessdata / "pol_slowa.txt.gz")
 
     def _run(self, img: Image.Image, args: list[str]) -> str:
         buf = io.BytesIO()
@@ -78,6 +79,9 @@ class OcrEngine:
         except OSError:
             raise UserError("Nie można uruchomić programu OCR (Tesseract) na serwerze.") from None
         if r.returncode != 0:
+            err = r.stderr.decode("utf-8", errors="replace").lower()
+            if "too small" in err or "empty page" in err:
+                return ""              # pusty / bardzo maly fragment - nic do odczytania
             raise UserError("Program OCR (Tesseract) zgłosił błąd przy odczycie strony.")
         return r.stdout.decode("utf-8", errors="replace")
 
@@ -198,8 +202,8 @@ def _straighten(img: Image.Image) -> Image.Image:
     return img
 
 
-def _hide_background(img: Image.Image) -> Image.Image:
-    """Zdjecie kartki: ciemne tlo (biurko, material) dochodzace do krawedzi zdjecia -> biel. Cien na kartce zostaje."""
+def _background(img: Image.Image) -> tuple[np.ndarray, int, float]:
+    """Maska tla zdjecia (ciemne obszary polaczone z krawedzia zdjecia) w malej skali."""
     k = max(1, min(img.size) // 150)
     small = img.resize((max(1, img.width // k), max(1, img.height // k)), Image.BOX).filter(ImageFilter.MaxFilter(5))
     a = np.asarray(small, dtype=np.float32)
@@ -211,11 +215,58 @@ def _hide_background(img: Image.Image) -> Image.Image:
         if grown.sum() == seen.sum():
             break
         seen = grown
-    if not 0.01 < seen.mean() < 0.6:
-        return img
-    mask = Image.fromarray((_spread(_spread(seen, 1, 0), 1, 1) * 255).astype(np.uint8)).resize(img.size, Image.NEAREST)
-    paper = int(np.percentile(a, 75))
-    return Image.composite(Image.new("L", img.size, paper), img, mask)
+    return seen, k, float(np.percentile(a, 75))
+
+
+def _page_corners(bg: np.ndarray) -> np.ndarray | None:
+    """Rogi kartki (lg, pg, pd, ld) w malej skali - tylko gdy cala kartka jest na zdjeciu i ma ksztalt czworokata."""
+    paper = ~bg
+    ys, xs = np.nonzero(paper)
+    if len(xs) < 0.15 * bg.size or len(xs) > 0.97 * bg.size:
+        return None
+    pts = np.stack([xs, ys], axis=1).astype(np.float64)
+    s, d = pts[:, 0] + pts[:, 1], pts[:, 0] - pts[:, 1]
+    quad = np.array([pts[s.argmin()], pts[d.argmax()], pts[s.argmax()], pts[d.argmin()]])
+    h, w = bg.shape
+    if (quad[:, 0] <= 1).any() or (quad[:, 1] <= 1).any() or (quad[:, 0] >= w - 2).any() or (quad[:, 1] >= h - 2).any():
+        return None             # kartka uciekla poza kadr - rogow nie widac
+    x, y = quad[:, 0], quad[:, 1]
+    area = 0.5 * abs(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1)))
+    if not 0.9 <= area / len(xs) <= 1.1:
+        return None             # nie czworokat (np. dwie kartki, zagiety rog)
+    return quad
+
+
+def _perspective(img: Image.Image, quad: np.ndarray) -> Image.Image:
+    """Czworokat kartki -> prostokat (jak aplikacja do skanowania w telefonie)."""
+    tl, tr, br, bl = quad
+    w = int((np.linalg.norm(tr - tl) + np.linalg.norm(br - bl)) / 2)
+    h = int((np.linalg.norm(bl - tl) + np.linalg.norm(br - tr)) / 2)
+    a, b = [], []
+    for (u, v), (x, y) in zip([(0, 0), (w, 0), (w, h), (0, h)], quad):
+        a += [[u, v, 1, 0, 0, 0, -x * u, -x * v], [0, 0, 0, u, v, 1, -y * u, -y * v]]
+        b += [x, y]
+    coef = np.linalg.solve(np.array(a, dtype=np.float64), np.array(b, dtype=np.float64))
+    return img.transform((w, h), Image.PERSPECTIVE, tuple(coef), Image.BICUBIC, fillcolor=255)
+
+
+def _flatten_photo(img: Image.Image) -> Image.Image:
+    """Zdjecie kartki: cala kartka w kadrze -> wyprostowanie perspektywy; inaczej tlo (biurko) -> biel."""
+    bg, k, paper = _background(img)
+    if not 0.01 < bg.mean() < 0.6:
+        return img              # skan albo zdjecie bez tla
+    quad = _page_corners(bg)
+    if quad is not None:
+        # rogi w pelnej skali; kartke lekko przycinamy, zeby nie zostala ciemna krawedz
+        flat = _perspective(img, quad * k + k / 2)
+        # brzeg kartki (cien, krawedz) wybielamy - na marginesie dokumentu nie ma tresci
+        m = max(6, int(0.03 * min(flat.size)))
+        a = np.array(flat)
+        paper_tone = int(np.percentile(a[m:-m, m:-m], 75))       # kolor papieru, nie biel - inaczej
+        a[:m], a[-m:], a[:, :m], a[:, -m:] = paper_tone, paper_tone, paper_tone, paper_tone  # powstaje ciemny pas
+        return Image.fromarray(a)
+    mask = Image.fromarray((_spread(_spread(bg, 1, 0), 1, 1) * 255).astype(np.uint8)).resize(img.size, Image.NEAREST)
+    return Image.composite(Image.new("L", img.size, int(paper)), img, mask)
 
 
 def _dewarp(img: Image.Image) -> Image.Image:
@@ -366,17 +417,89 @@ def _find_grids(horiz: np.ndarray, vert: np.ndarray) -> list[Grid]:
 
 # ---------------- slowa -> tabela ----------------
 
+# ---------------- slownik ----------------
+# Lista polskich slow z pliku jezykowego Tesseracta (ocr/tessdata/pol_slowa.txt.gz), bez internetu.
+# Slowo spoza slownika, ktorego OCR nie byl w pelni pewny, to prawdopodobna literowka (np. "rozpoczęcle").
+
+_DICT: frozenset[str] | None = None
+_DICT_LOCK = threading.Lock()
+SURE_CONF = 93
+
+
+def _load_dictionary(path: Path) -> None:
+    global _DICT
+    if _DICT is not None or not path.is_file():
+        return
+    import gzip
+    with _DICT_LOCK:
+        if _DICT is None:
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                _DICT = frozenset(w.lower() for w in f.read().split())
+
+
+def _known(token: str) -> bool:
+    if _DICT is None:
+        return True
+    core = re.sub(r"^\W+|\W+$", "", token)
+    parts = [p for p in core.split("-") if p]
+    if not parts or any(not re.fullmatch(r"[^\W\d_]{3,}", p) for p in parts):
+        return True             # liczby, skroty, pojedyncze litery - nie sprawdzamy
+    return all(p.lower() in _DICT for p in parts)
+
+
+_DATE = re.compile(r"(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{2}|\d{4})")
+
+
+def _odd_number(t: str) -> bool:
+    """Liczba, ktora nie wyglada na poprawna: data 31.13.2025, rok 20285."""
+    m = _DATE.search(t)
+    if m and not (1 <= int(m.group(1)) <= 31 and 1 <= int(m.group(2)) <= 12):
+        return True
+    return False
+
+
+def _weak(w: Word) -> bool:
+    if re.search(r"\d", w.text):
+        return w.conf < LOW_CONF or _odd_number(w.text)    # np. data 31.13.2025
+    return w.conf < LOW_CONF or (w.conf < SURE_CONF and not _known(w.text))
+
+
 def _cell(words: list[Word]) -> str:
-    """Slowa jednej komorki -> tekst (kolejnosc: linie od gory, w linii od lewej)."""
+    """Slowa jednej komorki -> tekst (kolejnosc: linie od gory, w linii od lewej).
+
+    Niepewne slowa sa zapamietywane jako fragmenty tekstu - w Wordzie i w oknie poprawiania podswietla sie
+    tylko one, a nie cala linia.
+    """
     if not words:
         return ""
-    lines = _text_lines(words)
-    ws = [w for ln in lines for w in ln]
-    text = " ".join(w.text for w in ws).strip()
-    text = re.sub(r"^[|\[\]_]+\s*|\s*[|\[\]_]+$", "", text)   # resztki linii tabeli
+    ws = [w for ln in _text_lines(words) for w in ln]
+    parts: list[tuple[str, bool]] = []
+    for k, w in enumerate(ws):
+        t = w.text
+        if k == 0:
+            t = re.sub(r"^[|\[\]_]+", "", t)          # resztki linii tabeli
+        if k == len(ws) - 1:
+            t = re.sub(r"[|\[\]_]+$", "", t)
+        if t:
+            parts.append((t, _weak(w)))
+    text, weak = "", []
+    for t, bad in parts:
+        if text:
+            text += " "
+        if bad:
+            weak.append((len(text), len(text) + len(t)))
+        text += t
     if not text:
         return ""
-    return mark_uncertain(text) if min(w.conf for w in ws) < LOW_CONF else text
+    return mark_uncertain(text, weak) if weak else text
+
+
+class Row(list):
+    """Wiersz tabeli z polozeniem na stronie (y od gory do dolu jako ulamek wysokosci) - do okna poprawiania."""
+
+    def __init__(self, items=(), y: tuple[float, float] | None = None):
+        super().__init__(items)
+        self.y = y
 
 
 def _text_lines(words: list[Word]) -> list[list[Word]]:
@@ -418,7 +541,7 @@ def _rows_from(words: list[Word], xs: list[int], ys: list[int], ink: np.ndarray)
         cells = [c or (mark_uncertain(UNREAD) if _has_print(ink, xs[i], ys[r], xs[i + 1], ys[r + 1]) else "")
                  for i, c in enumerate(cells)]
         if any(cells):        # wiersz nieodczytany w calosci tez zostaje (jako ???) - nic nie znika po cichu
-            rows.append(cells)
+            rows.append(Row(cells, (ys[r] / ink.shape[0], ys[r + 1] / ink.shape[0])))
     return rows
 
 
@@ -461,7 +584,21 @@ def _grid_table(img: Image.Image, g: Grid, engine: OcrEngine) -> tuple[list[list
         ys = [top] + [int((a + b) / 2) for a, b in zip(mids, mids[1:])] + [bottom]
     else:
         ys = _split_merged_rows(words, g.xs, ys)
-    return _rows_from(words, g.xs, ys, _ink(np.asarray(img))), words
+    return _trim_edge_columns(_rows_from(words, g.xs, ys, _ink(np.asarray(img)))), words
+
+
+def _trim_edge_columns(rows: list[list[str]]) -> list[list[str]]:
+    """Skrajne kolumny bez tresci (np. krawedz kartki na zdjeciu wzieta za linie tabeli) - usuwamy."""
+    def junk(c: str) -> bool:
+        return not c or c == UNREAD or not re.search(r"\w", c)
+
+    def empty(j: int) -> bool:
+        return sum(junk(r[j]) for r in rows) >= 0.85 * len(rows)
+    while rows and len(rows[0]) > 1 and empty(len(rows[0]) - 1):
+        rows = [Row(r[:-1], getattr(r, "y", None)) for r in rows]
+    while rows and len(rows[0]) > 1 and empty(0):
+        rows = [Row(r[1:], getattr(r, "y", None)) for r in rows]
+    return rows
 
 
 def _plain_table(words: list[Word], width: int, ink: np.ndarray) -> list[list[str]]:
@@ -498,9 +635,9 @@ def _plain_table(words: list[Word], width: int, ink: np.ndarray) -> list[list[st
             cells[min(len(cells) - 1, max(0, int(np.searchsorted(xs, w.cx)) - 1))].append(w)
         y0, y1 = min(w.y0 for w in ln), max(w.y1 for w in ln)
         edges = [body[0][0] - 30] + xs[1:-1] + [body[-1][1] + 30]
-        rows.append([t or (mark_uncertain(UNREAD) if _has_print(ink, max(0, edges[i]), max(0, y0 - 7), edges[i + 1], y1 + 7)
-                           else "")
-                     for i, t in enumerate(_cell(c) for c in cells)])
+        rows.append(Row([t or (mark_uncertain(UNREAD) if _has_print(ink, max(0, edges[i]), max(0, y0 - 7), edges[i + 1], y1 + 7)
+                               else "")
+                         for i, t in enumerate(_cell(c) for c in cells)], (y0 / ink.shape[0], y1 / ink.shape[0])))
     need = max(2, (len(xs) - 1) // 2 + 1)      # tytuly nad tabela i stopki pod nia pomijamy
     while rows and sum(1 for c in rows[0] if c) < need:
         rows.pop(0)
@@ -519,7 +656,7 @@ def _is_prose(rows: list[list[str]]) -> bool:
     return n < 0.5 * len(rows)
 
 
-def _prose(words: list[Word]) -> list[list[str]]:
+def _prose(words: list[Word], height: int) -> list[list[str]]:
     """Pismo -> linie tekstu. Pomija drobne smieci z tla zdjecia (cien, druga kartka), zostawia tresc."""
     def solid(w: Word) -> bool:             # prawdziwe slowo lub liczba
         return (w.conf >= 60 and bool(re.search(r"[^\W\d_]{3,}|\d", w.text))) or (
@@ -528,7 +665,8 @@ def _prose(words: list[Word]) -> list[list[str]]:
     words = [w for w in words if w.conf >= 20]
     long = [w for w in words if w.conf >= 75 and len(re.findall(r"[^\W\d_]", w.text)) >= 3]
     if not long:
-        return [[_cell(ln)] for ln in _text_lines(words) if _cell(ln)]
+        return [Row([_cell(ln)], (min(w.y0 for w in ln) / height, max(w.y1 for w in ln) / height))
+                for ln in _text_lines(words) if _cell(ln)]
     med = float(np.median([w.h for w in long]))
     left = float(np.percentile([w.x0 for w in long], 2)) - 3 * med    # miejsce na wypunktowanie
     out = []
@@ -544,12 +682,13 @@ def _prose(words: list[Word]) -> list[list[str]]:
         bullet = len(ln) > 1 and bool(re.fullmatch(r"[*«»+•·.,°\-]{1,2}", ln[0].text))
         text = _cell(ln[1:] if bullet else ln)
         if text:
-            out.append([(mark_uncertain("• " + text) if is_uncertain(text) else "• " + text) if bullet else text])
+            out.append(Row([with_prefix("• ", text) if bullet else text],
+                           (min(w.y0 for w in ln) / height, max(w.y1 for w in ln) / height)))
     return out
 
 
 def _read_once(img: Image.Image, engine: OcrEngine, borderless: bool
-               ) -> tuple[list[list[list[str]]], bool, list[Word]]:
+               ) -> tuple[list[list[list[str]]], bool, list[Word], Image.Image]:
     img = _straighten(img)
     gray = np.array(img)
     horiz, vert = _lines(_ink(gray))
@@ -567,37 +706,48 @@ def _read_once(img: Image.Image, engine: OcrEngine, borderless: bool
         if t:
             tables.append(t)
     if tables:
-        return tables, True, seen
+        return tables, True, seen, img
     clean = _dewarp(clean)
     words = engine.words(clean, 6)
     rows = _plain_table(words, clean.width, _ink(np.asarray(clean)))
     if rows and len(rows[0]) > 1 and not _is_prose(rows):
-        return [rows], True, words
-    rows = _prose(words)
-    return ([rows] if rows else []), False, words
+        return [rows], True, words, clean
+    rows = _prose(words, clean.height)
+    return ([rows] if rows else []), False, words, clean
 
 
 def read_page(img: Image.Image, engine: OcrEngine, borderless: bool = False
-              ) -> tuple[list[list[list[str]]], bool]:
-    """Strona -> (tabele, czy_znaleziono_tabele). Bez tabeli: jedna kolumna z kolejnymi liniami tekstu."""
-    img = _normalize(_hide_background(img))
+              ) -> tuple[list[list[list[str]]], bool, Image.Image]:
+    """Strona -> (tabele, czy_znaleziono_tabele, strona po wyprostowaniu).
 
-    def read(rot: int) -> tuple[float, tuple[list[list[list[str]]], bool]]:
+    Bez tabeli: jedna kolumna z kolejnymi liniami tekstu. Wiersze to Row z polozeniem na zwroconej stronie.
+    """
+    img = _normalize(_flatten_photo(img))
+
+    def read(rot: int) -> tuple[float, tuple[list[list[list[str]]], bool, Image.Image]]:
         turned = img.rotate(-rot, expand=True, fillcolor=255) if rot else img
-        tables, found, words = _read_once(turned, engine, borderless)
-        return (float(np.median([w.conf for w in words])) if words else 0.0), (tables, found)
+        tables, found, words, page = _read_once(turned, engine, borderless)
+        return (float(np.median([w.conf for w in words])) if words else 0.0), (tables, found, page)
 
-    # kartka szersza niz wyzsza to czesto zdjecie lezace na boku - najpierw sprawdzamy kierunek tekstu
-    wide = img.width > 1.1 * img.height
-    rot = engine.orientation(img) if wide else 0
-    conf, best = read(rot)
-    if conf < 70:
-        other = 0 if wide else engine.orientation(img)
-        if other != rot:
-            conf2, best2 = read(other)
-            if conf2 > conf:
-                best = best2
-    return best
+    # kierunek tekstu: najpierw OSD (Tesseract); gdy OSD nie wie (np. tabela), wiersze tekstu daja sie
+    # rozpoznac po profilu - tekst lezacy na boku tworzy pasy pionowe zamiast poziomych
+    tried: dict[int, tuple[float, tuple]] = {}
+    first = engine.orientation(img) if img.width > 1.1 * img.height or _sideways(img) else 0
+    order = [first] + [r for r in ((90, 270, 180, 0) if _sideways(img) else (0, 180, 90, 270)) if r != first]
+    for rot in order[:3]:
+        tried[rot] = read(rot)
+        if tried[rot][0] >= 70:
+            break
+    return max(tried.values(), key=lambda t: t[0])[1]
+
+
+def _sideways(img: Image.Image) -> bool:
+    ink = _ink(np.asarray(img.resize((max(1, img.width // 4), max(1, img.height // 4)), Image.BOX)))
+
+    def stripes(m: np.ndarray) -> float:
+        p = m.sum(axis=1).astype(np.float64)
+        return float(np.abs(np.diff(p)).mean() / (p.mean() + 1e-6))
+    return stripes(ink.T) > 1.3 * stripes(ink)
 
 
 # ---------------- kontrola numerow ----------------

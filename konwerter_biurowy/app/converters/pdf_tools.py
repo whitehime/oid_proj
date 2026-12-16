@@ -92,6 +92,8 @@ class OcrSettings:
     def __init__(self, engine=None, force: bool = False, max_pages: int = 100, preview: bool = False):
         self.engine, self.force, self.max_pages, self.preview = engine, force, max_pages, preview
         self.partial = False       # podglad: odczytano tylko czesc stron
+        self.keep = None           # funkcja zapisujaca obraz strony (do okna poprawiania) -> jego numer
+        self.images: dict[tuple[str, int], int] = {}
 
 
 PREVIEW_OCR_PAGES = 1
@@ -108,7 +110,9 @@ def _ocr_pages(images, name: str, total: int, strategy: str, ocr: OcrSettings, p
     tables, texts = [], []
     for k, (no, get) in enumerate(images):
         progress(100 * k / len(images), f"Odczyt skanu (OCR): {name} – strona {no} z {total}...")
-        found, is_table = ocr_mod.read_page(get(), ocr.engine, strategy == "text")
+        found, is_table, page = ocr_mod.read_page(get(), ocr.engine, strategy == "text")
+        if ocr.keep is not None:
+            ocr.images[(name, no)] = ocr.keep(page)
         (tables if is_table else texts).extend((no, t) for t in found)
     return tables, texts
 
@@ -162,12 +166,25 @@ def _build(name: str, tables: list[tuple[int, list[list]]], texts: list[tuple[in
 
     def conv(v):
         out = parse_polish_value(v) if convert_numbers and isinstance(v, str) else (v or None)
+        if isinstance(out, str) and out == v:
+            return v                        # tekst bez zmian - zostaja oznaczenia niepewnych slow
         return mark_uncertain(out) if is_uncertain(v) and not is_uncertain(out) else out
 
     stem = Path(name).stem
+    images = {p: ocr.images[(name, p)] for p, _ in tables if (name, p) in ocr.images}
+
+    def located(rows_by_page: list[tuple[int, list]]) -> dict:
+        """meta dla okna poprawiania: gdzie na ktorej stronie lezy kazdy wiersz danych."""
+        if not images:
+            return dict(meta)
+        pos = [[p, *r.y] if getattr(r, "y", None) and p in images else None for p, r in rows_by_page]
+        return dict(meta, pozycje=pos, obrazy={str(p): i for p, i in images.items()})
+
     if one_sheet:
         # wszystkie tabele jedna pod druga, z kolumna "Strona"; naglowek z pierwszej tabeli
         first_header = tables[0][1][0]
+        data_rows = [(page_no, r) for k, (page_no, rows) in enumerate(tables) for j, r in enumerate(rows)
+                     if not (j == 0 and (k == 0 or _same_header(r, first_header)))]
 
         def raw():
             yield ["Strona"] + [plain_value(h) for h in first_header]
@@ -176,14 +193,14 @@ def _build(name: str, tables: list[tuple[int, list[list]]], texts: list[tuple[in
                     if j == 0 and (k == 0 or _same_header(r, first_header)):
                         continue  # powtorzony naglowek na kolejnych stronach
                     yield [page_no] + [conv(v) for v in r]
-        return [infer_table(stem, raw, True, dict(meta))]
+        return [infer_table(stem, raw, True, located(data_rows))]
     out = []
     for k, (page_no, rows) in enumerate(tables, start=1):
         def raw(rows=rows):
             yield [plain_value(h) for h in rows[0]]
             for r in rows[1:]:
                 yield [conv(v) for v in r]
-        out.append(infer_table(f"Str{page_no}_tab{k}", raw, True, dict(meta)))
+        out.append(infer_table(f"Str{page_no}_tab{k}", raw, True, located([(page_no, r) for r in rows[1:]])))
     return out
 
 
